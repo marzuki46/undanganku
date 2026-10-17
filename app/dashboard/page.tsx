@@ -10,14 +10,27 @@ function makeSlug(value: string) {
   return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)
 }
 
-async function getInvitationName(file: File) {
+async function getInvitationData(file: File) {
   const html = await file.text()
   const document = new DOMParser().parseFromString(html, 'text/html')
   const nameInput = document.querySelector<HTMLInputElement>('#namaMempelai, [name="namaMempelai"]')
-  if (nameInput?.value?.trim()) return nameInput.value.trim()
+  const urlInput = document.querySelector<HTMLInputElement>('#urlUndangan, [name="urlUndangan"]')
+  const nameMatch = html.match(/(?:getElementById|querySelector)\(\s*['"](?:#)?namaMempelai['"]\s*\)\.value\s*=\s*(['"`])([\s\S]*?)\1/)
+  const urlMatch = html.match(/(?:getElementById|querySelector)\(\s*['"](?:#)?urlUndangan['"]\s*\)\.value\s*=\s*(['"`])([\s\S]*?)\1/)
+  const name = nameInput?.value?.trim() || nameMatch?.[2]?.trim() || file.name.replace(/\.html?$/i, '')
+  const invitationUrl = urlInput?.value?.trim() || urlMatch?.[2]?.trim()
 
-  const scriptValue = html.match(/(?:getElementById|querySelector)\(\s*['"](?:#)?namaMempelai['"]\s*\)\.value\s*=\s*(['"`])([\s\S]*?)\1/)
-  return scriptValue?.[2]?.trim() || file.name.replace(/\.html?$/i, '')
+  let slug = ''
+  if (invitationUrl) {
+    try {
+      const pathParts = new URL(invitationUrl).pathname.split('/').filter(Boolean)
+      slug = pathParts.at(-1) || ''
+    } catch {
+      slug = invitationUrl.split('/').filter(Boolean).at(-1) || ''
+    }
+  }
+
+  return { name, slug: makeSlug(slug || name) }
 }
 
 export default function DashboardPage() {
@@ -47,9 +60,9 @@ export default function DashboardPage() {
     const selected = event.target.files?.[0] ?? null
     setFile(selected)
     if (selected) {
-      const invitationName = await getInvitationName(selected)
-      setSlug(makeSlug(invitationName))
-      setTitle(`Undangan ${invitationName}`)
+      const { name, slug: invitationSlug } = await getInvitationData(selected)
+      setSlug(invitationSlug)
+      setTitle(`Undangan ${name}`)
     }
   }
 

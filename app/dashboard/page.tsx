@@ -14,7 +14,10 @@ async function getInvitationName(file: File) {
   const html = await file.text()
   const document = new DOMParser().parseFromString(html, 'text/html')
   const nameInput = document.querySelector<HTMLInputElement>('#namaMempelai, [name="namaMempelai"]')
-  return nameInput?.value?.trim() || file.name.replace(/\.html?$/i, '')
+  if (nameInput?.value?.trim()) return nameInput.value.trim()
+
+  const scriptValue = html.match(/(?:getElementById|querySelector)\(\s*['"](?:#)?namaMempelai['"]\s*\)\.value\s*=\s*(['"`])([\s\S]*?)\1/)
+  return scriptValue?.[2]?.trim() || file.name.replace(/\.html?$/i, '')
 }
 
 export default function DashboardPage() {
@@ -43,7 +46,11 @@ export default function DashboardPage() {
   async function chooseFile(event: ChangeEvent<HTMLInputElement>) {
     const selected = event.target.files?.[0] ?? null
     setFile(selected)
-    if (selected) setSlug(makeSlug(await getInvitationName(selected)))
+    if (selected) {
+      const invitationName = await getInvitationName(selected)
+      setSlug(makeSlug(invitationName))
+      setTitle(`Undangan ${invitationName}`)
+    }
   }
 
   async function upload(event: FormEvent<HTMLFormElement>) {
@@ -82,7 +89,7 @@ export default function DashboardPage() {
           <h2>Upload undangan</h2><p className="muted">File HTML tunggal, maksimal 5 MB.</p>
           <label>File HTML<input id="html-file" type="file" accept=".html,text/html" required onChange={chooseFile} /></label>
           <label>URL otomatis<input required readOnly value={slug} placeholder="Nama mempelai dari HTML" /></label>
-          <label>Judul (opsional)<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Undangan Andi & Sari" /></label>
+          <label>Judul otomatis<input readOnly value={title} placeholder="Undangan [nama mempelai]" /></label>
           {error && <p className="error">{error}</p>}{message && <p className="success">{message}</p>}
           <button className="button" disabled={busy}>{busy ? 'Mengupload...' : 'Upload dan buat URL'}</button>
         </form>

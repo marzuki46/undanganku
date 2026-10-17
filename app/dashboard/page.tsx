@@ -1,0 +1,88 @@
+'use client'
+
+import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
+import { useRouter } from 'next/navigation'
+import { createClient } from '../../lib/supabase'
+
+type Invitation = { id: string; slug: string; title: string | null; public_url: string; created_at: string }
+
+function makeSlug(value: string) {
+  return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)
+}
+
+export default function DashboardPage() {
+  const router = useRouter()
+  const [userEmail, setUserEmail] = useState('')
+  const [invitations, setInvitations] = useState<Invitation[]>([])
+  const [slug, setSlug] = useState('')
+  const [title, setTitle] = useState('')
+  const [file, setFile] = useState<File | null>(null)
+  const [message, setMessage] = useState('')
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    async function load() {
+      const supabase = createClient()
+      const { data: { user } } = await supabase.auth.getUser()
+      if (!user) { router.replace('/login'); return }
+      setUserEmail(user.email ?? '')
+      const { data } = await supabase.from('invitations').select('id,slug,title,public_url,created_at').order('created_at', { ascending: false })
+      setInvitations(data ?? [])
+    }
+    void load()
+  }, [router])
+
+  function chooseFile(event: ChangeEvent<HTMLInputElement>) {
+    const selected = event.target.files?.[0] ?? null
+    setFile(selected)
+    if (selected && !slug) setSlug(makeSlug(selected.name.replace(/\.html?$/i, '')))
+  }
+
+  async function upload(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setBusy(true); setError(''); setMessage('')
+    if (!file || !file.name.toLowerCase().endsWith('.html')) { setError('Pilih file .html.'); setBusy(false); return }
+    if (file.size > 5 * 1024 * 1024) { setError('Ukuran file maksimal 5 MB.'); setBusy(false); return }
+    const cleanSlug = makeSlug(slug)
+    if (!cleanSlug) { setError('Slug wajib diisi.'); setBusy(false); return }
+
+    const supabase = createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) { router.replace('/login'); return }
+    const path = `${user.id}/${crypto.randomUUID()}.html`
+    const { error: uploadError } = await supabase.storage.from('invitations').upload(path, file, { contentType: 'text/html', upsert: false })
+    if (uploadError) { setError(uploadError.message); setBusy(false); return }
+    const { data: publicData } = supabase.storage.from('invitations').getPublicUrl(path)
+    const { data, error: insertError } = await supabase.from('invitations').insert({ user_id: user.id, slug: cleanSlug, title: title || null, storage_path: path, public_url: publicData.publicUrl }).select('id,slug,title,public_url,created_at').single()
+    if (insertError) {
+      await supabase.storage.from('invitations').remove([path])
+      setError(insertError.code === '23505' ? 'Slug tersebut sudah digunakan.' : insertError.message)
+      setBusy(false); return
+    }
+    setInvitations((current) => [data, ...current]); setSlug(''); setTitle(''); setFile(null); setMessage('Upload berhasil. URL siap dibagikan.'); setBusy(false)
+    const input = document.getElementById('html-file') as HTMLInputElement | null
+    if (input) input.value = ''
+  }
+
+  async function logout() { await createClient().auth.signOut(); router.replace('/login') }
+
+  return (
+    <main className="shell">
+      <header className="topbar"><div><p className="eyebrow">UNDANGAN ONLINE</p><h1>Dashboard</h1></div><div className="account">{userEmail}<button className="link-button" onClick={logout}>Keluar</button></div></header>
+      <section className="grid">
+        <form className="card" onSubmit={upload}>
+          <h2>Upload undangan</h2><p className="muted">File HTML tunggal, maksimal 5 MB.</p>
+          <label>File HTML<input id="html-file" type="file" accept=".html,text/html" required onChange={chooseFile} /></label>
+          <label>Nama URL<input required value={slug} onChange={(event) => setSlug(event.target.value)} placeholder="andi-sari" /></label>
+          <label>Judul (opsional)<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Undangan Andi & Sari" /></label>
+          {error && <p className="error">{error}</p>}{message && <p className="success">{message}</p>}
+          <button className="button" disabled={busy}>{busy ? 'Mengupload...' : 'Upload dan buat URL'}</button>
+        </form>
+        <section className="card"><h2>Undangan saya</h2><p className="muted">Bagikan URL di bawah kepada klien.</p>
+          {invitations.length === 0 ? <p className="empty">Belum ada undangan.</p> : <div className="list">{invitations.map((item) => <article className="list-item" key={item.id}><div><strong>{item.title || item.slug}</strong><small>{new Date(item.created_at).toLocaleDateString('id-ID')}</small></div><a href={`/u/${item.slug}`} target="_blank" rel="noreferrer">Buka URL</a></article>)}</div>}
+        </section>
+      </section>
+    </main>
+  )
+}

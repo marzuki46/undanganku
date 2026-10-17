@@ -10,6 +10,13 @@ function makeSlug(value: string) {
   return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)
 }
 
+async function getInvitationName(file: File) {
+  const html = await file.text()
+  const document = new DOMParser().parseFromString(html, 'text/html')
+  const nameInput = document.querySelector<HTMLInputElement>('#namaMempelai, [name="namaMempelai"]')
+  return nameInput?.value?.trim() || file.name.replace(/\.html?$/i, '')
+}
+
 export default function DashboardPage() {
   const router = useRouter()
   const [userEmail, setUserEmail] = useState('')
@@ -33,10 +40,10 @@ export default function DashboardPage() {
     void load()
   }, [router])
 
-  function chooseFile(event: ChangeEvent<HTMLInputElement>) {
+  async function chooseFile(event: ChangeEvent<HTMLInputElement>) {
     const selected = event.target.files?.[0] ?? null
     setFile(selected)
-    if (selected && !slug) setSlug(makeSlug(selected.name.replace(/\.html?$/i, '')))
+    if (selected) setSlug(makeSlug(await getInvitationName(selected)))
   }
 
   async function upload(event: FormEvent<HTMLFormElement>) {
@@ -74,7 +81,7 @@ export default function DashboardPage() {
         <form className="card" onSubmit={upload}>
           <h2>Upload undangan</h2><p className="muted">File HTML tunggal, maksimal 5 MB.</p>
           <label>File HTML<input id="html-file" type="file" accept=".html,text/html" required onChange={chooseFile} /></label>
-          <label>Nama URL<input required value={slug} onChange={(event) => setSlug(event.target.value)} placeholder="andi-sari" /></label>
+          <label>URL otomatis<input required readOnly value={slug} placeholder="Nama mempelai dari HTML" /></label>
           <label>Judul (opsional)<input value={title} onChange={(event) => setTitle(event.target.value)} placeholder="Undangan Andi & Sari" /></label>
           {error && <p className="error">{error}</p>}{message && <p className="success">{message}</p>}
           <button className="button" disabled={busy}>{busy ? 'Mengupload...' : 'Upload dan buat URL'}</button>

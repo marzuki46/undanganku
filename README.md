@@ -28,4 +28,4 @@ Buka `http://localhost:3000/login` dan login dengan user Supabase.
 
 ## Batasan versi awal
 
-Versi ini menerima satu file `.html` maksimal 5 MB. CSS, JavaScript, dan gambar lokal harus sudah tertanam dalam HTML atau memakai URL eksternal. File ditampilkan dalam iframe sandbox agar HTML klien tidak berjalan langsung di dashboard.
+Versi ini menerima satu file `.html` maksimal 5 MB. Slug URL dibaca otomatis dari input HTML dengan `id="namaMempelai"` atau `name="namaMempelai"`; jika tidak ditemukan, nama file digunakan sebagai cadangan. CSS, JavaScript, dan gambar lokal harus sudah tertanam dalam HTML atau memakai URL eksternal. File ditampilkan dalam iframe sandbox agar HTML klien tidak berjalan langsung di dashboard.

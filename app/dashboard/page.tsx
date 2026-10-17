@@ -4,7 +4,7 @@ import { ChangeEvent, FormEvent, useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '../../lib/supabase'
 
-type Invitation = { id: string; slug: string; title: string | null; public_url: string; created_at: string }
+type Invitation = { id: string; slug: string; title: string | null; storage_path: string; public_url: string; created_at: string }
 
 function makeSlug(value: string) {
   return value.toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60)
@@ -43,6 +43,7 @@ export default function DashboardPage() {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const [deletingId, setDeletingId] = useState<string | null>(null)
 
   useEffect(() => {
     async function load() {
@@ -50,7 +51,7 @@ export default function DashboardPage() {
       const { data: { user } } = await supabase.auth.getUser()
       if (!user) { router.replace('/login'); return }
       setUserEmail(user.email ?? '')
-      const { data } = await supabase.from('invitations').select('id,slug,title,public_url,created_at').order('created_at', { ascending: false })
+      const { data } = await supabase.from('invitations').select('id,slug,title,storage_path,public_url,created_at').order('created_at', { ascending: false })
       setInvitations(data ?? [])
     }
     void load()
@@ -77,11 +78,51 @@ export default function DashboardPage() {
     const supabase = createClient()
     const { data: { user } } = await supabase.auth.getUser()
     if (!user) { router.replace('/login'); return }
+
+    const { data: existing } = await supabase
+      .from('invitations')
+      .select('id,storage_path')
+      .eq('slug', cleanSlug)
+      .eq('user_id', user.id)
+      .maybeSingle()
+
+    const isReplace = Boolean(existing)
+    if (isReplace && !window.confirm('Undangan dengan URL ini sudah ada. Timpa file lama?')) {
+      setBusy(false)
+      return
+    }
+
     const path = `${user.id}/${crypto.randomUUID()}.html`
     const { error: uploadError } = await supabase.storage.from('invitations').upload(path, file, { contentType: 'text/html', upsert: false })
     if (uploadError) { setError(uploadError.message); setBusy(false); return }
     const { data: publicData } = supabase.storage.from('invitations').getPublicUrl(path)
-    const { data, error: insertError } = await supabase.from('invitations').insert({ user_id: user.id, slug: cleanSlug, title: title || null, storage_path: path, public_url: publicData.publicUrl }).select('id,slug,title,public_url,created_at').single()
+    const fields = { user_id: user.id, slug: cleanSlug, title: title || null, storage_path: path, public_url: publicData.publicUrl }
+
+    if (isReplace) {
+      const { data, error: updateError } = await supabase
+        .from('invitations')
+        .update(fields)
+        .eq('id', existing!.id)
+        .select('id,slug,title,storage_path,public_url,created_at')
+        .single()
+      if (updateError) {
+        await supabase.storage.from('invitations').remove([path])
+        setError(updateError.message)
+        setBusy(false); return
+      }
+      if (existing!.storage_path && existing!.storage_path !== path) {
+        await supabase.storage.from('invitations').remove([existing!.storage_path])
+      }
+      setInvitations((current) => [data, ...current.filter((item) => item.id !== data.id)])
+      setSlug(''); setTitle(''); setFile(null)
+      setMessage('Undangan ditimpa. URL siap dibagikan.')
+      setBusy(false)
+      const replacedInput = document.getElementById('html-file') as HTMLInputElement | null
+      if (replacedInput) replacedInput.value = ''
+      return
+    }
+
+    const { data, error: insertError } = await supabase.from('invitations').insert(fields).select('id,slug,title,storage_path,public_url,created_at').single()
     if (insertError) {
       await supabase.storage.from('invitations').remove([path])
       setError(insertError.code === '23505' ? 'Slug tersebut sudah digunakan.' : insertError.message)
@@ -90,6 +131,22 @@ export default function DashboardPage() {
     setInvitations((current) => [data, ...current]); setSlug(''); setTitle(''); setFile(null); setMessage('Upload berhasil. URL siap dibagikan.'); setBusy(false)
     const input = document.getElementById('html-file') as HTMLInputElement | null
     if (input) input.value = ''
+  }
+
+  async function deleteItem(item: Invitation) {
+    if (!window.confirm(`Hapus undangan "${item.title || item.slug}"? URL akan mati permanen.`)) return
+    setBusy(true); setDeletingId(item.id); setError(''); setMessage('')
+    const supabase = createClient()
+    const { data: { user } } = await supabase.auth.getUser()
+    if (!user) { router.replace('/login'); return }
+
+    await supabase.storage.from('invitations').remove([item.storage_path])
+    const { error: deleteError } = await supabase.from('invitations').delete().eq('id', item.id)
+    setDeletingId(null)
+    if (deleteError) { setError(deleteError.message); setBusy(false); return }
+    setInvitations((current) => current.filter((row) => row.id !== item.id))
+    setMessage('Undangan dihapus. Anda bisa upload ulang.')
+    setBusy(false)
   }
 
   async function logout() { await createClient().auth.signOut(); router.replace('/login') }
@@ -104,10 +161,10 @@ export default function DashboardPage() {
           <label>URL otomatis<input required readOnly value={slug} placeholder="Nama mempelai dari HTML" /></label>
           <label>Judul otomatis<input readOnly value={title} placeholder="Undangan [nama mempelai]" /></label>
           {error && <p className="error">{error}</p>}{message && <p className="success">{message}</p>}
-          <button className="button" disabled={busy}>{busy ? 'Mengupload...' : 'Upload dan buat URL'}</button>
+          <button className="button" disabled={busy}>{busy ? 'Memproses...' : 'Upload dan buat URL'}</button>
         </form>
-        <section className="card"><h2>Undangan saya</h2><p className="muted">Bagikan URL di bawah kepada klien.</p>
-          {invitations.length === 0 ? <p className="empty">Belum ada undangan.</p> : <div className="list">{invitations.map((item) => <article className="list-item" key={item.id}><div><strong>{item.title || item.slug}</strong><small>{new Date(item.created_at).toLocaleDateString('id-ID')}</small></div><a href={`/u/${item.slug}`} target="_blank" rel="noreferrer">Buka URL</a></article>)}</div>}
+        <section className="card"><h2>Undangan saya</h2><p className="muted">Bagikan URL di bawah kepada klien. Upload ulang URL sama akan menimpa file lama.</p>
+          {invitations.length === 0 ? <p className="empty">Belum ada undangan.</p> : <div className="list">{invitations.map((item) => <article className="list-item" key={item.id}><div><strong>{item.title || item.slug}</strong><small>/u/{item.slug} · {new Date(item.created_at).toLocaleDateString('id-ID')}</small></div><div className="row-actions"><a href={`/u/${item.slug}`} target="_blank" rel="noreferrer">Buka URL</a><button className="danger-button" disabled={deletingId === item.id} onClick={() => deleteItem(item)}>{deletingId === item.id ? 'Menghapus...' : 'Hapus'}</button></div></article>)}</div>}
         </section>
       </section>
     </main>
